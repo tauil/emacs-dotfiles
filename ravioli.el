@@ -6,7 +6,9 @@
 (load "custom")
 (load "auto-mode-list")
 (load "packages")
+(load "yaml-indent-fold")
 (load "tsx-setup")
+(load "markdown-mentions")
 
 (custom-set-variables
  ;; custom-set-variables was added by Custom.

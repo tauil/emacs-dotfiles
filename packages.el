@@ -36,7 +36,42 @@
   :ensure t
   :init (progn
           (global-set-key (kbd "C-x g") 'magit-status)
-          (global-set-key (kbd "C-x v") 'magit-log-buffer-file)))
+          (global-set-key (kbd "C-x v") 'magit-log-buffer-file))
+  :config
+  ;; Commit message template support
+  ;; Default template: "feat: " with branch name appended
+  ;; Customize per-repo via .dir-locals.el:
+  ;;   ((nil . ((magit-commit-template . "fix: %b"))))
+  ;; Template placeholders:
+  ;;   %b = branch name
+  ;;   %c = cursor position (if not specified, cursor goes after the prefix)
+  (defvar magit-commit-template "feat: %c %b"
+    "Template for commit messages.
+%b = current branch name
+%c = cursor position (optional, defaults to end of prefix)")
+
+  (defun magit-insert-commit-template ()
+    "Insert commit message template with branch name."
+    (when (and (bound-and-true-p magit-commit-template)
+               (= (buffer-size) 0)  ; Only insert if buffer is empty
+               (not (magit-anything-staged-p))  ; Not for amend
+               (save-excursion
+                 (goto-char (point-min))
+                 (not (looking-at-p "^\\(pick\\|reword\\|edit\\|squash\\|fixup\\)"))))  ; Not during rebase
+      (let* ((branch (or (magit-get-current-branch) ""))
+             (template magit-commit-template)
+             (has-cursor-marker (string-match-p "%c" template))
+             (text (replace-regexp-in-string "%b" branch template)))
+        (if has-cursor-marker
+            (let ((cursor-pos (string-match "%c" text)))
+              (setq text (replace-regexp-in-string "%c" "" text))
+              (insert text)
+              (goto-char (+ (point-min) cursor-pos)))
+          (insert text)
+          (goto-char (point-min))
+          (end-of-line)))))
+
+  (add-hook 'git-commit-setup-hook #'magit-insert-commit-template))
 
 ;; Dev
 

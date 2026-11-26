@@ -57,3 +57,6 @@
 
 ;; (add-hook 'prog-mode-hook #'auto-fill-mode)
 (setq-default fill-column 120)
+
+(add-hook 'org-mode-hook #'visual-line-mode)
+(add-hook 'markdown-mode-hook #'visual-line-mode)
