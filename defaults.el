@@ -1,9 +1,18 @@
+;;; -*- lexical-binding: t -*-
 (setq backup-inhibited t) ;; Disable backup
 (setq auto-save-default nil) ;; Disable auto save
 (setq visible-bell 1) ;; Visual bell instead of annoying bell
 (setq create-lockfiles nil) ;; Prevent from creating temporary files while file is not saved which conflict with Ember live reload
 (setq custom--inhibit-theme-enable nil)
 (setq confirm-kill-emacs 'y-or-n-p)
+
+;; Emacs.app started from the Dock doesn't inherit the shell PATH, so make
+;; Homebrew tools (e.g. rg for deadgrep) findable. Appended, not prepended, so
+;; the node dir that tsx-setup.el prepends still wins over Homebrew's node.
+(let ((brew-bin "/opt/homebrew/bin"))
+  (when (and (file-directory-p brew-bin) (not (member brew-bin exec-path)))
+    (setq exec-path (append exec-path (list brew-bin)))
+    (setenv "PATH" (concat (getenv "PATH") ":" brew-bin))))
 ;;(setq default-directory "~/")
 ;;(setq command-line-default-directory "~/")
 

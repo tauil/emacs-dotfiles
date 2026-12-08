@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 ;; Key bindings
 
 ;; Misc
@@ -20,8 +21,6 @@
      (add-to-list 'grep-find-ignored-directories "node_modules")
      (add-to-list 'grep-find-ignored-directories ".serverless")
      ))
-
-(global-set-key [(meta shift d)] #'deadgrep)
 
 ;; Window
 (global-set-key [(shift up)] 'windmove-up)

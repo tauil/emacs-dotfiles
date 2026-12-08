@@ -28,7 +28,6 @@ Symlink the main config file:
 
 **External Packages:**
 - `copilot.el` and `copilot-balancer.el` - GitHub Copilot integration (vendored from copilot-emacs/copilot.el)
-- `casey.el` - Casey Muratori's C++ development configuration (reference/unused)
 - `ravioli-theme.el` - Custom theme file
 
 ## Key Configuration Details

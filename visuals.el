@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 ;; Visuals
 
 (setq inhibit-splash-screen t) ;; Do not show splash screen

@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 ;; Custom stuff
 
 (defun rename-this-buffer-and-file ()

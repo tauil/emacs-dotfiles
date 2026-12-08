@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 (use-package flycheck
   :ensure t
   :config
@@ -91,23 +92,43 @@
   :config
 (setq css-indent-offset 2))
 
-;; Fixes tide-server start
-(defun get-current-nvm-node-path ()
-  "Get the current nvm node executable path."
-  (let ((nvm-current (string-trim (shell-command-to-string "bash -c 'source ~/.nvm/nvm.sh && nvm current'"))))
-    (format "/Users/rafaeltauil/.nvm/versions/node/%s/bin/node" nvm-current)))
+;; Find node: fnm's default version first, then nvm, then Homebrew.
+;; Emacs.app started from the Dock doesn't inherit the shell PATH, so the
+;; directory must be added to both `exec-path' (Emacs) and PATH (subprocesses).
+(defun get-node-bin-dir ()
+  "Return the directory containing the node executable, or nil."
+  (let ((nvm-sh (expand-file-name "~/.nvm/nvm.sh")))
+    (seq-find
+     (lambda (dir) (and dir (file-executable-p (expand-file-name "node" dir))))
+     (list
+      (expand-file-name "~/.local/share/fnm/aliases/default/bin")
+      (expand-file-name "~/Library/Application Support/fnm/aliases/default/bin")
+      (expand-file-name "~/.fnm/aliases/default/bin")
+      (when (file-exists-p nvm-sh)
+        (expand-file-name
+         (format "~/.nvm/versions/node/%s/bin"
+                 (string-trim
+                  (shell-command-to-string
+                   (format "bash -c 'source %s && nvm current'" nvm-sh))))))
+      "/opt/homebrew/bin"
+      "/usr/local/bin"))))
 
-(defun get-current-nvm-bin-path ()
-  "Get the current nvm bin directory path."
-  (let ((nvm-current (string-trim (shell-command-to-string "bash -c 'source ~/.nvm/nvm.sh && nvm current'"))))
-    (format "/Users/rafaeltauil/.nvm/versions/node/%s/bin" nvm-current)))
+(defun get-node-path ()
+  "Return the node executable path, or nil if node isn't installed."
+  (let ((dir (get-node-bin-dir)))
+    (when dir (expand-file-name "node" dir))))
 
-(setq tide-node-executable (get-current-nvm-node-path))
-(setq exec-path (append exec-path (list (get-current-nvm-node-path))))
-(setq exec-path (append exec-path (list (format "%s/npm" (get-current-nvm-bin-path)))))
+(let ((node-bin (get-node-bin-dir)))
+  (if (not node-bin)
+      (display-warning 'node "node not found: install it with fnm (see README)")
+    (setq tide-node-executable (expand-file-name "node" node-bin))
+    ;; Prepend so this node wins over any other install (e.g. for git hooks in magit)
+    (add-to-list 'exec-path node-bin)
+    (setenv "PATH" (concat node-bin ":" (getenv "PATH")))))
 
-;; Adds to path so all binaries works within magit (prepend so NVM takes priority)
-(setenv "PATH" (concat (get-current-nvm-bin-path) ":" (getenv "PATH")))
+;; mmdc (mermaid-cli) is installed globally into the active node's bin dir
+(let ((mmdc (executable-find "mmdc")))
+  (when mmdc (setq ob-mermaid-cli-path mmdc)))
 
 (use-package prettier
   :ensure t
@@ -122,5 +143,6 @@
   :config (lsp-enable-which-key-integration t))
 
 ;; Loads copilot
-(setq copilot-node-executable (get-current-nvm-node-path))
+(let ((node (get-node-path)))
+  (when node (setq copilot-node-executable node)))
 (load "copilot")

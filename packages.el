@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 (require 'package)
 (setq package-enable-at-startup nil)
 (setq package-archives '(("gnu" . "https://elpa.gnu.org/packages/")
@@ -14,10 +15,12 @@
 ;;   :init (progn
 ;;           (load "night-owl-theme")))
 
-(use-package catppuccin-theme
-  :ensure t
-  :init (progn
-          (load "catppuccin-theme")))
+;; (use-package catppuccin-theme
+;;   :ensure t
+;;   :init (progn
+;;           (load "catppuccin-theme")))
+
+(load "ravioli-theme")
 
 (use-package find-file-in-project
   :ensure t
@@ -58,6 +61,10 @@
 (use-package sql-indent
   :ensure t)
 
+(use-package deadgrep
+  :ensure t
+  :bind ([(meta shift d)] . deadgrep))
+
 (use-package yaml-mode
   :mode "\\.ya?ml\\'"
   :hook (yaml-mode . highlight-indent-guides-mode))
@@ -67,21 +74,9 @@
   :config
   (setq highlight-indent-guides-method 'character))
 
-(custom-set-faces
- '(highlight-indent-guides-character-face ((t (:foreground "#5e4f70" :slant normal)))))
-
-;; #B899DE
-;; #5e4f70
-
 (use-package ob-mermaid
   :ensure t
   :config
-  (setq ob-mermaid-cli-path "~/.nvm/versions/node/v20.18.0/bin/mmdc"))  ;; Adjust path as needed
-
-(use-package ob-mermaid
-  :ensure t
-  :config
-  (setq ob-mermaid-cli-path "~/.nvm/versions/node/v20.18.0/bin/mmdc")
   (setq org-babel-default-header-args:mermaid
         '((:results . "file")
           (:exports . "results")

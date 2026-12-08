@@ -1,3 +1,4 @@
+;;; -*- lexical-binding: t -*-
 (add-to-list 'load-path "~/Projects/personal/emacs-dotfiles/")
 (load "defaults")
 
