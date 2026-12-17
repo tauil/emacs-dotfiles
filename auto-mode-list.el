@@ -20,7 +20,7 @@
 (add-to-list 'auto-mode-alist '("\\.scss$" . scss-mode))
 (add-to-list 'auto-mode-alist '("\\.sass$" . sass-mode))
 (add-to-list 'auto-mode-alist '("profile" . shell-script-mode))
-(add-to-list 'auto-mode-alist '("\\.md$" . markdown-mode))
+(add-to-list 'auto-mode-alist '("\\.md$" . gfm-mode))
 (add-to-list 'auto-mode-alist '(".envrc$" . shell-script-mode))
 (add-to-list 'auto-mode-alist '(".env$" . shell-script-mode))
 (add-to-list 'auto-mode-alist '(".env.*$" . shell-script-mode))

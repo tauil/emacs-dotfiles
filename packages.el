@@ -55,6 +55,12 @@
 (use-package rainbow-mode
   :ensure t)
 
+(use-package markdown-mode
+  :ensure t
+  :config
+  (require 'markdown-reader) ;; C-c v toggles the reading view
+  (setq markdown-reader-text-width 130))
+
 (use-package expand-region
   :bind ("C-=" . er/expand-region))
 

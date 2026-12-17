@@ -29,6 +29,7 @@ Symlink the main config file:
 **External Packages:**
 - `copilot.el` and `copilot-balancer.el` - GitHub Copilot integration (vendored from copilot-emacs/copilot.el)
 - `ravioli-theme.el` - Custom theme file
+- `markdown-reader.el` - `markdown-reader-mode`, a GitHub-like reading view for markdown (hidden markup, reading font, centred column, read-only); required from the `markdown-mode` use-package in `packages.el`. `.md` files open in `gfm-mode`
 
 ## Key Configuration Details
 
@@ -61,3 +62,4 @@ The config integrates with NVM to use the correct Node.js version for tools like
 - `C-M-RET` - copilot-accept-completion
 - `C-c r` - rename current file
 - `C-c k` - delete current file
+- `C-c v` - toggle markdown reading view (`q`/`e` back to editing)
