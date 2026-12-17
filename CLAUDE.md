@@ -62,4 +62,4 @@ The config integrates with NVM to use the correct Node.js version for tools like
 - `C-M-RET` - copilot-accept-completion
 - `C-c r` - rename current file
 - `C-c k` - delete current file
-- `C-c v` - toggle markdown reading view (`q`/`e` back to editing)
+- `C-c v` - toggle markdown reading view (`q`/`e` back to editing; `RET` follows a link, `l` goes back)

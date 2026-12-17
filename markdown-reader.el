@@ -16,6 +16,9 @@
 ;;   f / b    next / previous heading at the same level
 ;;   u        up to the parent heading
 ;;   [ / ]    narrow / widen the text column
+;;   RET      follow the link at point (on a table row: one of its links)
+;;   l        go back to where the last link was followed from
+;;   M-n/M-p  next / previous link (from markdown-mode)
 ;;   TAB      fold / unfold the section at point (from markdown-mode)
 
 (require 'markdown-mode)
@@ -23,6 +26,8 @@
 (require 'seq)
 (require 'cl-lib)
 (require 'subr-x)
+(require 'url-parse)
+(require 'url-util)
 
 (defgroup markdown-reader nil
   "GitHub-like reading view for markdown buffers."
@@ -50,8 +55,9 @@ nil means the family of the `default' face, i.e. your editing font."
 
 (defcustom markdown-reader-text-width 110
   "Width of the text column, in columns of the default font.
-The column grows to fit a wider table, up to the window's width.
-While reading, [ and ] change it for the current buffer."
+Tables are fitted into it too, wrapping long cells, so every page
+keeps the same margins.  While reading, [ and ] change it for the
+current buffer."
   :type 'integer)
 
 (defcustom markdown-reader-line-spacing 0.3
@@ -80,24 +86,29 @@ between table rows too, so the vertical borders show gaps unless
   "Face of the shaded alternate rows of `minimal' tables.
 By default it takes its background from `markdown-code-face'.")
 
-(defvar markdown-reader-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "q") #'markdown-reader-mode)
-    (define-key map (kbd "e") #'markdown-reader-mode)
-    (define-key map (kbd "SPC") #'scroll-up-command)
-    (define-key map (kbd "S-SPC") #'scroll-down-command)
-    (define-key map (kbd "DEL") #'scroll-down-command)
-    (define-key map (kbd "n") #'markdown-outline-next)
-    (define-key map (kbd "p") #'markdown-outline-previous)
-    (define-key map (kbd "f") #'markdown-outline-next-same-level)
-    (define-key map (kbd "b") #'markdown-outline-previous-same-level)
-    (define-key map (kbd "u") #'markdown-outline-up)
-    (define-key map (kbd "<") #'beginning-of-buffer)
-    (define-key map (kbd ">") #'end-of-buffer)
-    (define-key map (kbd "[") #'markdown-reader-narrow)
-    (define-key map (kbd "]") #'markdown-reader-widen)
-    map)
+(defvar markdown-reader-mode-map (make-sparse-keymap)
   "Keymap for `markdown-reader-mode'.")
+
+;; Bound outside the `defvar' so that reloading this file updates the keys
+;; of an existing keymap too (a `defvar' keeps its first value).
+(pcase-dolist (`(,key . ,command)
+               '(("q" . markdown-reader-mode)
+                 ("e" . markdown-reader-mode)
+                 ("SPC" . scroll-up-command)
+                 ("S-SPC" . scroll-down-command)
+                 ("DEL" . scroll-down-command)
+                 ("n" . markdown-outline-next)
+                 ("p" . markdown-outline-previous)
+                 ("f" . markdown-outline-next-same-level)
+                 ("b" . markdown-outline-previous-same-level)
+                 ("u" . markdown-outline-up)
+                 ("<" . beginning-of-buffer)
+                 (">" . end-of-buffer)
+                 ("[" . markdown-reader-narrow)
+                 ("]" . markdown-reader-widen)
+                 ("RET" . markdown-reader-follow-link)
+                 ("l" . markdown-reader-back)))
+  (define-key markdown-reader-mode-map (kbd key) command))
 
 ;;; Saving and restoring state
 
@@ -433,6 +444,157 @@ such as tables without a leading pipe whose delimiter row has spaces."
   "Remove the table overlays."
   (remove-overlays (point-min) (point-max) 'markdown-reader-table t))
 
+;;; Links
+
+(defvar markdown-reader--history nil
+  "Markers for the places links were followed from, most recent first.")
+
+(defun markdown-reader--table-line-p ()
+  "Return non-nil if the current line is drawn as part of a table."
+  (seq-some (lambda (o) (overlay-get o 'markdown-reader-table))
+            (overlays-in (line-beginning-position) (line-end-position))))
+
+(defun markdown-reader--line-links ()
+  "Return (TEXT . URL) for each link on the current line, in order."
+  (let ((links nil) (starts nil) (eol (line-end-position)))
+    (save-excursion
+      (beginning-of-line)
+      (while (< (point) eol)
+        (if-let* (((markdown-link-p))
+                  (info (markdown-link-at-pos (point)))
+                  (url (markdown-link-url)))
+            (progn
+              ;; The position just after a link still counts as on it.
+              (unless (member (nth 0 info) starts)
+                (push (nth 0 info) starts)
+                (push (cons (or (nth 2 info) url) url) links))
+              (goto-char (max (1+ (point)) (or (nth 1 info) 0))))
+          (forward-char 1))))
+    (nreverse links)))
+
+(defun markdown-reader--choose-link (links)
+  "Return the URL of one of LINKS, a list of (TEXT . URL), asking if several."
+  (pcase links
+    ('nil nil)
+    (`(,link) (cdr link))
+    (_ (let* ((choices (mapcar (lambda (link)
+                                 (cons (format "%s  (%s)" (car link) (cdr link))
+                                       (cdr link)))
+                               links))
+              (choice (completing-read "Follow link: " choices nil t)))
+         (cdr (assoc choice choices))))))
+
+(defun markdown-reader--slug (heading)
+  "Return the anchor GitHub gives HEADING."
+  (let ((text heading))
+    ;; Links and images count by their text; HTML tags not at all.
+    (setq text (replace-regexp-in-string "!?\\[\\([^]]*\\)\\]([^)]*)" "\\1" text))
+    (setq text (replace-regexp-in-string "<[^>]+>" "" text))
+    (setq text (replace-regexp-in-string "[^[:alnum:] _-]" "" (downcase text)))
+    (replace-regexp-in-string " " "-" text)))
+
+(defun markdown-reader--goto-anchor (anchor)
+  "Move to the target of ANCHOR, the part of a link after #.
+In markdown that is the heading with that GitHub anchor, numbered
+-1, -2... for repeated headings, or an HTML element with that id or
+name.  In other files, a GitHub line anchor such as L42 goes to the
+line.  Return non-nil if the target was found."
+  (let ((target (downcase anchor))
+        (counts (make-hash-table :test 'equal))
+        (found nil))
+    (if (and (not (derived-mode-p 'markdown-mode))
+             (string-match "\\`L\\([0-9]+\\)" anchor))
+        (setq found (save-excursion
+                      (goto-char (point-min))
+                      (forward-line (1- (string-to-number (match-string 1 anchor))))
+                      (point)))
+      (save-excursion
+        (goto-char (point-min))
+        (while (and (not found)
+                    (re-search-forward markdown-regex-header-atx nil t))
+          (unless (markdown-code-block-at-point-p (match-beginning 0))
+            (let* ((slug (markdown-reader--slug (match-string-no-properties 2)))
+                   (seen (gethash slug counts 0))
+                   (id (if (zerop seen) slug (format "%s-%d" slug seen))))
+              (puthash slug (1+ seen) counts)
+              (when (string= id target)
+                (setq found (match-beginning 0))))))
+        (unless found
+          (goto-char (point-min))
+          (when (re-search-forward
+                 (format "\\(id\\|name\\)=[\"']%s[\"']" (regexp-quote anchor)) nil t)
+            (setq found (line-beginning-position))))))
+    (when found
+      (goto-char found)
+      (when (eq (window-buffer) (current-buffer))
+        (recenter 0))
+      t)))
+
+(defun markdown-reader--link-file (path)
+  "Return the file a local link PATH points to.
+Relative paths are relative to this file; a leading / means the
+root of the repository, as on GitHub."
+  (let ((path (funcall markdown-translate-filename-function path))
+        (here (file-name-directory (or buffer-file-name
+                                       (expand-file-name default-directory)))))
+    (if (string-prefix-p "/" path)
+        (expand-file-name (substring path 1)
+                          (or (locate-dominating-file here ".git") "/"))
+      (expand-file-name path here))))
+
+(defun markdown-reader--visit (url)
+  "Visit URL the way GitHub would from this file."
+  (let ((parsed (url-generic-parse-url url)))
+    (if (and (url-type parsed) (> (length (url-type parsed)) 1))
+        ;; A scheme (https:, mailto:...); one letter would be a drive.
+        (browse-url url)
+      (let* ((hash (string-search "#" url))
+             (path (car (split-string (substring url 0 hash) "?")))
+             (anchor (and hash (url-unhex-string (substring url (1+ hash)))))
+             (reading markdown-reader-mode)
+             (origin (point-marker)))
+        (unless (string-empty-p path)
+          (let ((file (markdown-reader--link-file (url-unhex-string path))))
+            (unless (file-exists-p file)
+              (user-error "Link target does not exist: %s" file))
+            (find-file file)
+            ;; Like a browser, open at the top unless an anchor says where.
+            (unless anchor
+              (goto-char (point-min)))
+            (when (and reading (derived-mode-p 'markdown-mode)
+                       (not markdown-reader-mode))
+              (markdown-reader-mode 1))))
+        (push origin markdown-reader--history)
+        (when (and anchor (not (string-empty-p anchor))
+                   (not (markdown-reader--goto-anchor anchor)))
+          (message "No heading for #%s" anchor))))))
+
+(defun markdown-reader-follow-link ()
+  "Follow the link at point.
+Web links open in the browser.  Links to files open them, markdown
+files in the reading view, and #anchors jump to their heading.  On a
+table row, follow the row's link, asking which one if there are
+several.  \\[markdown-reader-back] comes back."
+  (interactive)
+  (let ((url (cond ((markdown-reader--table-line-p)
+                    (markdown-reader--choose-link (markdown-reader--line-links)))
+                   ((markdown-link-p) (markdown-link-url)))))
+    (unless url
+      (user-error "No link at point"))
+    (markdown-reader--visit url)))
+
+(defun markdown-reader-back ()
+  "Go back to where the last link was followed from."
+  (interactive)
+  (let ((marker (pop markdown-reader--history)))
+    (while (and marker (not (buffer-live-p (marker-buffer marker))))
+      (setq marker (pop markdown-reader--history)))
+    (unless marker
+      (user-error "No earlier place to go back to"))
+    (switch-to-buffer (marker-buffer marker))
+    (goto-char marker)
+    (set-marker marker nil)))
+
 ;;; Sizing, in pixels
 ;;
 ;; Table text is in the code font at the reading height, which is wider
@@ -446,12 +608,14 @@ such as tables without a leading pipe whose delimiter row has spaces."
            (error (frame-char-width)))))
 
 (defun markdown-reader--available-chars ()
-  "Return how many table characters fit in the narrowest window.
-That is the narrowest window showing this buffer.  Two characters
-are kept free so that a full line does not wrap."
+  "Return how many table characters fit in the text column.
+That is `markdown-reader-text-width', or less in the narrowest window
+showing this buffer if that is narrower.  Two characters are kept
+free so that a full line does not wrap."
   (let ((px (or (seq-min (mapcar (lambda (w)
-                                   (* (window-total-width w)
-                                      (frame-char-width (window-frame w))))
+                                   (let ((column (frame-char-width (window-frame w))))
+                                     (* column (min (window-total-width w)
+                                                    markdown-reader-text-width))))
                                  (or (get-buffer-window-list nil nil t)
                                      (list (selected-window)))))
                 0)))
@@ -471,7 +635,8 @@ are kept free so that a full line does not wrap."
 
 (defun markdown-reader--column-width (&optional window)
   "Return the width of the text column in WINDOW, in its columns.
-That is `markdown-reader-text-width', or the widest table if wider."
+That is `markdown-reader-text-width', unless a table with many columns
+cannot be squeezed into it."
   (let ((column-px (frame-char-width (window-frame window))))
     (max markdown-reader-text-width
          (ceiling (* (+ markdown-reader--table-width 2) (markdown-reader--char-px))
