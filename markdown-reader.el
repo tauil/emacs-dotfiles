@@ -16,6 +16,7 @@
 ;;   f / b    next / previous heading at the same level
 ;;   u        up to the parent heading
 ;;   [ / ]    narrow / widen the text column
+;;   + / -    larger / smaller text (0 resets)
 ;;   RET      follow the link at point (on a table row: one of its links)
 ;;   l        go back to where the last link was followed from
 ;;   M-n/M-p  next / previous link (from markdown-mode)
@@ -45,9 +46,15 @@ For a serif look try \"Charter\", \"Iowan Old Style\" or \"Georgia\"."
 nil means the family of the `default' face, i.e. your editing font."
   :type '(choice (const :tag "Same as the default face" nil) string))
 
-(defcustom markdown-reader-text-height 1.05
-  "Height of body text relative to the default face."
+(defcustom markdown-reader-text-height 1.15
+  "Height of body text relative to the default face.
+While reading, + and - change it for the current buffer, and 0 resets it."
   :type 'number)
+
+(defcustom markdown-reader-top-margin 2.0
+  "Blank space above the text, in lines of the default font.
+It stays at the top of the window while scrolling.  nil means none."
+  :type '(choice (const :tag "None" nil) number))
 
 (defcustom markdown-reader-header-heights '(1.7 1.4 1.2 1.1 1.0 0.95)
   "Heights of headings 1 to 6, relative to the body text."
@@ -107,7 +114,11 @@ By default it takes its background from `markdown-code-face'.")
                  ("[" . markdown-reader-narrow)
                  ("]" . markdown-reader-widen)
                  ("RET" . markdown-reader-follow-link)
-                 ("l" . markdown-reader-back)))
+                 ("l" . markdown-reader-back)
+                 ("+" . markdown-reader-text-larger)
+                 ("=" . markdown-reader-text-larger)
+                 ("-" . markdown-reader-text-smaller)
+                 ("0" . markdown-reader-text-reset)))
   (define-key markdown-reader-mode-map (kbd key) command))
 
 ;;; Saving and restoring state
@@ -158,6 +169,11 @@ By default it takes its background from `markdown-code-face'.")
     (seq-find (lambda (family) (member family available))
               markdown-reader-font-families)))
 
+(defvar-local markdown-reader--height-cookie nil
+  "Face remapping cookie that sets the reading text height.")
+
+(defvar markdown-reader--layout-chars)
+
 (defun markdown-reader--apply-fonts ()
   "Remap faces in this buffer for reading."
   (let ((body (markdown-reader--body-family))
@@ -167,6 +183,7 @@ By default it takes its background from `markdown-code-face'.")
         (markdown-reader--remap 'default :family body)
       (markdown-reader--remap 'default 'variable-pitch))
     (markdown-reader--remap 'default :height markdown-reader-text-height)
+    (setq markdown-reader--height-cookie (car markdown-reader--remaps))
     ;; Code and tables stay monospaced: tables only line up in a fixed font,
     ;; and fenced blocks get `markdown-code-face' on top of their own faces.
     (dolist (face '(markdown-code-face markdown-inline-code-face
@@ -177,6 +194,54 @@ By default it takes its background from `markdown-code-face'.")
        (markdown-reader--remap (intern (format "markdown-header-face-%d" (1+ i)))
                                :height height))
      (seq-take markdown-reader-header-heights 6))))
+
+(defun markdown-reader--set-text-height (height)
+  "Set the reading text height of this buffer to HEIGHT and redraw."
+  ;; Rounded so that repeated steps do not drift (1.0999999...).
+  (setq-local markdown-reader-text-height
+              (max 0.5 (/ (round (* height 100)) 100.0)))
+  (when markdown-reader-mode
+    (when markdown-reader--height-cookie
+      (face-remap-remove-relative markdown-reader--height-cookie)
+      (setq markdown-reader--remaps
+            (delq markdown-reader--height-cookie markdown-reader--remaps)))
+    (markdown-reader--remap 'default :height markdown-reader-text-height)
+    (setq markdown-reader--height-cookie (car markdown-reader--remaps)
+          ;; Table layout depends on the character width: draw it again.
+          markdown-reader--layout-chars nil)
+    (markdown-reader--update-all-windows))
+  (message "Text size %d%%" (round (* 100 markdown-reader-text-height))))
+
+(defun markdown-reader-text-larger (&optional steps)
+  "Make the reading text larger by STEPS (default 1) steps of 5%."
+  (interactive "p")
+  (markdown-reader--set-text-height
+   (+ markdown-reader-text-height (* 0.05 (or steps 1)))))
+
+(defun markdown-reader-text-smaller (&optional steps)
+  "Make the reading text smaller by STEPS (default 1) steps of 5%."
+  (interactive "p")
+  (markdown-reader-text-larger (- (or steps 1))))
+
+(defun markdown-reader-text-reset ()
+  "Reset the reading text to `markdown-reader-text-height'."
+  (interactive)
+  (markdown-reader--set-text-height (default-value 'markdown-reader-text-height)))
+
+(defun markdown-reader--apply-top-margin ()
+  "Show `markdown-reader-top-margin' as a blank header line."
+  (when markdown-reader-top-margin
+    (markdown-reader--set
+     'header-line-format
+     (propertize " " 'display
+                 `(space :width 1
+                         :height (,(round (* markdown-reader-top-margin
+                                             (frame-char-height)))))))
+    ;; Blank: the page background, without the header line's own styling.
+    (let ((background (face-background 'default nil t)))
+      (markdown-reader--remap 'header-line
+                              :background background :foreground background
+                              :box nil :underline nil :overline nil))))
 
 ;;; Tables
 ;;
@@ -704,6 +769,7 @@ cannot be squeezed into it."
       (global-hl-line-unhighlight))
     (markdown-reader--set 'line-spacing markdown-reader-line-spacing)
     (markdown-reader--apply-fonts)
+    (markdown-reader--apply-top-margin)
     (markdown-reader--set 'buffer-read-only t)
     (when (and markdown-reader-show-images
                (display-images-p)
@@ -747,6 +813,7 @@ cannot be squeezed into it."
           (set (make-local-variable var) value)
         (kill-local-variable var)))
     (setq markdown-reader--remaps nil
+          markdown-reader--height-cookie nil
           markdown-reader--saved-modes nil
           markdown-reader--saved-vars nil)
     (markdown-reader--update-all-windows)
